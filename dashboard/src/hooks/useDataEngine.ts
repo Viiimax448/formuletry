@@ -14,6 +14,7 @@ import { useBuffer } from "@/hooks/useBuffer";
 import { useStatefulBuffer } from "@/hooks/useStatefulBuffer";
 
 const UPDATE_MS = 200;
+const LIVE_POSITION_BUFFER_MS = 1000;
 
 type Props = {
 	updateState: (state: State) => void;
@@ -122,8 +123,12 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 			const carFrame = carBuffer.latest();
 			if (carFrame) updateCarData(carFrame);
 
-			const posFrame = posBuffer.latest();
-			if (posFrame) updatePosition(posFrame);
+			const bufferedPosTimestamp = Date.now() - LIVE_POSITION_BUFFER_MS;
+			const posFrame = posBuffer.delayed(bufferedPosTimestamp) ?? posBuffer.latest();
+			if (posFrame) {
+				updatePosition(posFrame);
+				setTimeout(() => posBuffer.cleanup(bufferedPosTimestamp), 0);
+			}
 		} else {
 			const delayedTimestamp = Date.now() - delay * 1000;
 			const newStateFrame: Record<string, State[keyof State]> = {};

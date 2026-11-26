@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { Zap } from "lucide-react";
 
@@ -779,47 +779,60 @@ type CarDotProps = {
 	centerY: number;
 };
 
-const CarDot = ({ pos, name, color, favoriteDriver, pit, hidden, rotation, centerX, centerY }: CarDotProps) => {
-	const rotatedPos = rotate(pos.X, pos.Y, rotation, centerX, centerY);
-	const transform = [`translateX(${rotatedPos.x}px)`, `translateY(${rotatedPos.y}px)`].join(" ");
-	const fillColor = color ? (color.startsWith("#") ? color : `#${color}`) : "#CBD5E1";
+const CarDot = memo(
+	({ pos, name, color, favoriteDriver, pit, hidden, rotation, centerX, centerY }: CarDotProps) => {
+		const rotatedPos = rotate(pos.X, pos.Y, rotation, centerX, centerY);
+		const transform = [`translateX(${rotatedPos.x}px)`, `translateY(${rotatedPos.y}px)`].join(" ");
+		const fillColor = color ? (color.startsWith("#") ? color : `#${color}`) : "#CBD5E1";
 
-	const radius = favoriteDriver ? 130 : 90;
-	const fontSize = favoriteDriver ? 440 : 330;
+		const radius = favoriteDriver ? 130 : 90;
+		const fontSize = favoriteDriver ? 440 : 330;
 
-	return (
-		<g
-			className={clsx("notranslate", { "opacity-30": pit }, { "opacity-0!": hidden })}
-			style={{
-				transition: "transform 180ms linear",
-				transform,
-				fill: fillColor,
-			}}
-		>
-			{/* Pulse effect for favorite driver */}
-			{favoriteDriver && (
-				<circle
-					r={radius + 40}
-					fill="none"
-					stroke={fillColor}
-					strokeWidth={20}
-					className="animate-ping opacity-60"
-				/>
-			)}
-
-			<circle id="map.driver.circle" r={radius} className="pointer-events-none" />
-			<text
-				id="map.driver.text"
-				className="notranslate select-none pointer-events-none"
-				fontWeight="bold"
-				fontSize={fontSize}
+		return (
+			<g
+				className={clsx("notranslate", { "opacity-30": pit }, { "opacity-0!": hidden })}
 				style={{
-					transform: `translateX(${radius + 35}px) translateY(-${radius * 0.3}px)`,
-					userSelect: "none",
+					transition: "transform 220ms linear",
+					transform,
+					fill: fillColor,
 				}}
 			>
-				{name}
-			</text>
-		</g>
-	);
-};
+				{/* Pulse effect for favorite driver */}
+				{favoriteDriver && (
+					<circle
+						r={radius + 40}
+						fill="none"
+						stroke={fillColor}
+						strokeWidth={20}
+						className="animate-ping opacity-60"
+					/>
+				)}
+
+				<circle id="map.driver.circle" r={radius} className="pointer-events-none" />
+				<text
+					id="map.driver.text"
+					className="notranslate select-none pointer-events-none"
+					fontWeight="bold"
+					fontSize={fontSize}
+					style={{
+						transform: `translateX(${radius + 35}px) translateY(-${radius * 0.3}px)`,
+						userSelect: "none",
+					}}
+				>
+					{name}
+				</text>
+			</g>
+		);
+	},
+	(prev, next) =>
+		prev.pos.X === next.pos.X &&
+		prev.pos.Y === next.pos.Y &&
+		prev.name === next.name &&
+		prev.color === next.color &&
+		prev.favoriteDriver === next.favoriteDriver &&
+		prev.pit === next.pit &&
+		prev.hidden === next.hidden &&
+		prev.rotation === next.rotation &&
+		prev.centerX === next.centerX &&
+		prev.centerY === next.centerY,
+);
