@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { Zap } from "lucide-react";
 
@@ -119,8 +119,66 @@ export default function Map({ filter }: Props) {
 	const timingStats = useDataStore((state) => state?.state?.TimingStats);
 	const bestLapSegments = useDataStore((state) => state.bestLapSegments);
 	const livePositions = useDataStore((state) => state.positions);
+	const positionFrames = useDataStore((state) => state.positionFrames);
 	const raceControlMessages = useDataStore((state) => state?.state?.RaceControlMessages?.Messages ?? undefined);
 	const circuitKey = useDataStore((state) => state?.state?.SessionInfo?.Meeting.Circuit.Key);
+
+	const carRefs = useRef<Record<string, SVGGElement | null>>({});
+	const registerCarRef = useCallback((driverNr: string, el: SVGGElement | null) => {
+		carRefs.current[driverNr] = el;
+	}, []);
+
+	type DriverAnimState = {
+		queue: { timestamp: number; x: number; y: number }[];
+		curX: number;
+		curY: number;
+		vx: number;
+		vy: number;
+		playbackTime: number;
+	};
+	const animStateRef = useRef<Record<string, DriverAnimState>>({});
+
+	useEffect(() => {
+		if (!positionFrames || positionFrames.length === 0) return;
+		const firstBatchTs = positionFrames[0].timestamp;
+
+		for (const frame of positionFrames) {
+			for (const [driverNr, car] of Object.entries(frame.entries)) {
+				if (!car || typeof car.X !== "number" || typeof car.Y !== "number") continue;
+
+				let anim = animStateRef.current[driverNr];
+				if (!anim) {
+					anim = {
+						queue: [{ timestamp: frame.timestamp, x: car.X, y: car.Y }],
+						curX: car.X,
+						curY: car.Y,
+						vx: 0,
+						vy: 0,
+						playbackTime: firstBatchTs,
+					};
+					animStateRef.current[driverNr] = anim;
+					continue;
+				}
+
+				const lastQueued = anim.queue[anim.queue.length - 1];
+				if (!lastQueued || frame.timestamp > lastQueued.timestamp) {
+					anim.queue.push({ timestamp: frame.timestamp, x: car.X, y: car.Y });
+					if (anim.queue.length > 25) {
+						anim.queue.splice(0, anim.queue.length - 25);
+					}
+				}
+			}
+		}
+
+		for (const anim of Object.values(animStateRef.current)) {
+			if (anim.queue.length === 0) continue;
+			const qStart = anim.queue[0].timestamp;
+			const qEnd = anim.queue[anim.queue.length - 1].timestamp;
+			if (anim.playbackTime < qStart || anim.playbackTime > qEnd) {
+				anim.playbackTime = Math.max(qStart, firstBatchTs);
+			}
+		}
+	}, [positionFrames]);
 
 	const [[minX, minY, widthX, widthY], setBounds] = useState<(null | number)[]>([null, null, null, null]);
 	const [[centerX, centerY], setCenter] = useState<(null | number)[]>([null, null]);
@@ -131,6 +189,65 @@ export default function Map({ filter }: Props) {
 	const [rotation, setRotation] = useState<number>(0);
 	const [finishLine, setFinishLine] = useState<null | { x1: number; y1: number; x2: number; y2: number }>(null);
 	const [originalTrackPoints, setOriginalTrackPoints] = useState<null | { x: number; y: number }[]>(null);
+
+	useEffect(() => {
+		if (!positionFrames || centerX === null || centerY === null) return;
+
+		let rafId = 0;
+		let lastNow = performance.now();
+
+		const tick = (now: number) => {
+			const dt = Math.min(Math.max(now - lastNow, 0), 50);
+			lastNow = now;
+
+			for (const [driverNr, anim] of Object.entries(animStateRef.current)) {
+				const el = carRefs.current[driverNr];
+				if (!el || anim.queue.length === 0) continue;
+
+				anim.playbackTime += dt;
+
+				while (anim.queue.length >= 2 && anim.queue[1].timestamp <= anim.playbackTime) {
+					anim.queue.shift();
+				}
+
+				if (anim.queue.length >= 2) {
+					const cur = anim.queue[0];
+					const nxt = anim.queue[1];
+					const span = Math.max(1, nxt.timestamp - cur.timestamp);
+					const t = Math.min(Math.max((anim.playbackTime - cur.timestamp) / span, 0), 1);
+					const targetX = cur.x + (nxt.x - cur.x) * t;
+					const targetY = cur.y + (nxt.y - cur.y) * t;
+
+					anim.vx = (nxt.x - cur.x) / span;
+					anim.vy = (nxt.y - cur.y) / span;
+
+					const blend = Math.min(1, dt / 60);
+					anim.curX += (targetX - anim.curX) * blend;
+					anim.curY += (targetY - anim.curY) * blend;
+				} else {
+					const last = anim.queue[0];
+					const overshoot = anim.playbackTime - last.timestamp;
+					if (overshoot > 0 && overshoot < 800) {
+						const damping = Math.max(0, 1 - overshoot / 800);
+						anim.curX += anim.vx * dt * damping;
+						anim.curY += anim.vy * dt * damping;
+					} else if (overshoot <= 0) {
+						const blend = Math.min(1, dt / 60);
+						anim.curX += (last.x - anim.curX) * blend;
+						anim.curY += (last.y - anim.curY) * blend;
+					}
+				}
+
+				const rotated = rotate(anim.curX, anim.curY, rotation, centerX, centerY);
+				el.style.transform = `translateX(${rotated.x}px) translateY(${rotated.y}px)`;
+			}
+
+			rafId = requestAnimationFrame(tick);
+		};
+
+		rafId = requestAnimationFrame(tick);
+		return () => cancelAnimationFrame(rafId);
+	}, [Boolean(positionFrames), rotation, centerX, centerY]);
 
 	useEffect(() => {
 		let isMounted = true;
@@ -722,6 +839,9 @@ export default function Map({ filter }: Props) {
 									return (
 										<CarDot
 											key={`map.driver.${driver.RacingNumber}`}
+											driverNumber={driver.RacingNumber}
+											registerRef={registerCarRef}
+											useRaf={Boolean(positionFrames)}
 											favoriteDriver={favoriteDrivers.length > 0 ? favoriteDrivers.includes(driver.RacingNumber) : false}
 											name={driver.Tla}
 											color={dotColor}
@@ -765,6 +885,9 @@ const CornerNumber: React.FC<CornerNumberProps> = ({ number, x, y }) => {
 };
 
 type CarDotProps = {
+	driverNumber: string;
+	registerRef: (driverNr: string, el: SVGGElement | null) => void;
+	useRaf: boolean;
 	name: string;
 	color: string | undefined;
 	favoriteDriver: boolean;
@@ -780,7 +903,20 @@ type CarDotProps = {
 };
 
 const CarDot = memo(
-	({ pos, name, color, favoriteDriver, pit, hidden, rotation, centerX, centerY }: CarDotProps) => {
+	({
+		driverNumber,
+		registerRef,
+		useRaf,
+		pos,
+		name,
+		color,
+		favoriteDriver,
+		pit,
+		hidden,
+		rotation,
+		centerX,
+		centerY,
+	}: CarDotProps) => {
 		const rotatedPos = rotate(pos.X, pos.Y, rotation, centerX, centerY);
 		const transform = [`translateX(${rotatedPos.x}px)`, `translateY(${rotatedPos.y}px)`].join(" ");
 		const fillColor = color ? (color.startsWith("#") ? color : `#${color}`) : "#CBD5E1";
@@ -790,12 +926,17 @@ const CarDot = memo(
 
 		return (
 			<g
+				ref={(el) => registerRef(driverNumber, el)}
 				className={clsx("notranslate", { "opacity-30": pit }, { "opacity-0!": hidden })}
-				style={{
-					transition: "transform 1s linear",
-					transform,
-					fill: fillColor,
-				}}
+				style={
+					useRaf
+						? { fill: fillColor }
+						: {
+								transition: "transform 150ms linear",
+								transform,
+								fill: fillColor,
+							}
+				}
 			>
 				{/* Pulse effect for favorite driver */}
 				{favoriteDriver && (
@@ -825,8 +966,8 @@ const CarDot = memo(
 		);
 	},
 	(prev, next) =>
-		prev.pos.X === next.pos.X &&
-		prev.pos.Y === next.pos.Y &&
+		prev.useRaf === next.useRaf &&
+		(prev.useRaf || (prev.pos.X === next.pos.X && prev.pos.Y === next.pos.Y)) &&
 		prev.name === next.name &&
 		prev.color === next.color &&
 		prev.favoriteDriver === next.favoriteDriver &&

@@ -6,15 +6,22 @@ import type { CarsData, Positions, State } from "@/types/state.type";
 
 type Segment = { Status: number };
 
+export type PositionFrame = {
+	timestamp: number;
+	entries: Positions;
+};
+
 type DataStore = {
 	state: State | null;
 	carsData: CarsData | null;
 	positions: Positions | null;
+	positionFrames: PositionFrame[] | null;
 	bestLapSegments: Record<string, Segment[][]>;
 
 	setState: (state: Partial<State> | null) => void;
 	setCarsData: (carsData: CarsData | null) => void;
 	setPositions: (positions: Positions | null) => void;
+	setPositionFrames: (frames: PositionFrame[] | null) => void;
 };
 
 const loadCachedBestLaps = (): Record<string, Segment[][]> => {
@@ -31,6 +38,7 @@ export const useDataStore = create<DataStore>((set) => ({
 	state: null,
 	carsData: null,
 	positions: null,
+	positionFrames: null,
 	bestLapSegments: loadCachedBestLaps(),
 
 	setState: (partialState: Partial<State> | null) =>
@@ -106,4 +114,5 @@ export const useDataStore = create<DataStore>((set) => ({
 		set((prev) => ({
 			positions: positions ? { ...(prev.positions ?? {}), ...positions } : null,
 		})),
+	setPositionFrames: (positionFrames: PositionFrame[] | null) => set({ positionFrames }),
 }));

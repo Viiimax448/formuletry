@@ -9,6 +9,7 @@ import { inflate } from "@/lib/inflate";
 import { utcToLocalMs } from "@/lib/utcToLocalMs";
 
 import { useSettingsStore } from "@/stores/useSettingsStore";
+import { useDataStore } from "@/stores/useDataStore";
 
 import { useBuffer } from "@/hooks/useBuffer";
 import { useStatefulBuffer } from "@/hooks/useStatefulBuffer";
@@ -54,6 +55,8 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 	);
 
 	const intervalRef = useRef<NodeJS.Timeout | null>(null);
+	const hasPendingStateRef = useRef<boolean>(false);
+	const hasPendingCarRef = useRef<boolean>(false);
 
 	const handleInitial = ({
 		CarDataZ,
@@ -85,11 +88,16 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 		if (posZ) {
 			const position = inflate<Position>(posZ);
 			if (position.Position.length > 0) {
-				const newestEntry = position.Position[position.Position.length - 1];
-				updatePosition(newestEntry.Entries);
+				const frames = position.Position.map((entry) => ({
+					timestamp: utcToLocalMs(entry.Timestamp),
+					entries: entry.Entries,
+				})).sort((a, b) => a.timestamp - b.timestamp);
 
-				for (const entry of position.Position) {
-					posBuffer.pushTimed(entry.Entries, utcToLocalMs(entry.Timestamp));
+				useDataStore.getState().setPositionFrames(frames);
+				updatePosition(frames[frames.length - 1].entries);
+
+				for (const frame of frames) {
+					posBuffer.pushTimed(frame.entries, frame.timestamp);
 				}
 			}
 		}
@@ -107,7 +115,10 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 		Object.keys(buffers).forEach((key) => {
 			const data = update[key as keyof typeof update];
 			const buffer = buffers[key as keyof typeof buffers];
-			if (data) buffer.push(data);
+			if (data) {
+				buffer.push(data);
+				hasPendingStateRef.current = true;
+			}
 		});
 
 		if (carZ) {
@@ -115,18 +126,24 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 			for (const entry of carData.Entries) {
 				carBuffer.pushTimed(entry.Cars, utcToLocalMs(entry.Utc));
 			}
+			hasPendingCarRef.current = true;
 		}
 
 		if (posZ) {
 			const position = inflate<Position>(posZ);
 			if (position.Position.length > 0) {
-				for (const entry of position.Position) {
-					posBuffer.pushTimed(entry.Entries, utcToLocalMs(entry.Timestamp));
+				const frames = position.Position.map((entry) => ({
+					timestamp: utcToLocalMs(entry.Timestamp),
+					entries: entry.Entries,
+				})).sort((a, b) => a.timestamp - b.timestamp);
+
+				for (const frame of frames) {
+					posBuffer.pushTimed(frame.entries, frame.timestamp);
 				}
 
 				if (delayRef.current === 0) {
-					const newestEntry = position.Position[position.Position.length - 1];
-					updatePosition(newestEntry.Entries);
+					useDataStore.getState().setPositionFrames(frames);
+					updatePosition(frames[frames.length - 1].entries);
 					setTimeout(() => posBuffer.cleanup(Date.now()), 0);
 				}
 			}
@@ -137,18 +154,24 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 		const delay = delayRef.current;
 
 		if (delay === 0) {
-			const newStateFrame: Record<string, State[keyof State]> = {};
+			if (hasPendingStateRef.current) {
+				hasPendingStateRef.current = false;
+				const newStateFrame: Record<string, State[keyof State]> = {};
 
-			Object.keys(buffers).forEach((key) => {
-				const buffer = buffers[key as keyof typeof buffers];
-				const latest = buffer.latest() as State[keyof State];
-				if (latest) newStateFrame[key] = latest;
-			});
+				Object.keys(buffers).forEach((key) => {
+					const buffer = buffers[key as keyof typeof buffers];
+					const latest = buffer.latest() as State[keyof State];
+					if (latest) newStateFrame[key] = latest;
+				});
 
-			updateState(newStateFrame);
+				updateState(newStateFrame);
+			}
 
-			const carFrame = carBuffer.latest();
-			if (carFrame) updateCarData(carFrame);
+			if (hasPendingCarRef.current) {
+				hasPendingCarRef.current = false;
+				const carFrame = carBuffer.latest();
+				if (carFrame) updateCarData(carFrame);
+			}
 		} else {
 			const delayedTimestamp = Date.now() - delay * 1000;
 			const newStateFrame: Record<string, State[keyof State]> = {};
