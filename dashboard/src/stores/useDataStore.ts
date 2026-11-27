@@ -102,5 +102,8 @@ export const useDataStore = create<DataStore>((set) => ({
 			};
 		}),
 	setCarsData: (carsData: CarsData | null) => set({ carsData }),
-	setPositions: (positions: Positions | null) => set({ positions }),
+	setPositions: (positions: Positions | null) =>
+		set((prev) => ({
+			positions: positions ? { ...(prev.positions ?? {}), ...positions } : null,
+		})),
 }));

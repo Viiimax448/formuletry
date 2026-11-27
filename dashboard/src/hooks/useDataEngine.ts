@@ -55,7 +55,16 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 
 	const intervalRef = useRef<NodeJS.Timeout | null>(null);
 
-	const handleInitial = ({ CarDataZ: carZ, PositionZ: posZ, ...initial }: MessageInitial) => {
+	const handleInitial = ({
+		CarDataZ,
+		PositionZ,
+		"CarData.z": carDotZ,
+		"Position.z": posDotZ,
+		...initial
+	}: MessageInitial) => {
+		const carZ = carDotZ ?? CarDataZ;
+		const posZ = posDotZ ?? PositionZ;
+
 		updateState(initial);
 
 		Object.keys(buffers).forEach((key) => {
@@ -86,7 +95,15 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 		}
 	};
 
-	const handleUpdate = ({ CarDataZ: carZ, PositionZ: posZ, ...update }: MessageUpdate) => {
+	const handleUpdate = ({
+		CarDataZ,
+		PositionZ,
+		"CarData.z": carDotZ,
+		"Position.z": posDotZ,
+		...update
+	}: MessageUpdate) => {
+		const carZ = carDotZ ?? CarDataZ;
+		const posZ = posDotZ ?? PositionZ;
 		Object.keys(buffers).forEach((key) => {
 			const data = update[key as keyof typeof update];
 			const buffer = buffers[key as keyof typeof buffers];
