@@ -14,6 +14,37 @@ import { useBuffer } from "@/hooks/useBuffer";
 import { useStatefulBuffer } from "@/hooks/useStatefulBuffer";
 
 const UPDATE_MS = 200;
+const POS_UPDATE_MS = 100;
+const LIVE_POSITION_BUFFER_MS = 1100;
+
+const interpolatePositions = (current: Positions, next: Positions | null, t: number): Positions => {
+	if (!next || t <= 0) return current;
+	if (t >= 1) return next;
+
+	const result: Positions = {};
+	for (const driverNr of Object.keys(current)) {
+		const cur = current[driverNr];
+		const nxt = next[driverNr];
+		if (
+			cur &&
+			nxt &&
+			cur.Status === nxt.Status &&
+			typeof cur.X === "number" &&
+			typeof cur.Y === "number" &&
+			typeof nxt.X === "number" &&
+			typeof nxt.Y === "number"
+		) {
+			result[driverNr] = {
+				...cur,
+				X: cur.X + (nxt.X - cur.X) * t,
+				Y: cur.Y + (nxt.Y - cur.Y) * t,
+			};
+		} else {
+			result[driverNr] = cur;
+		}
+	}
+	return result;
+};
 
 type Props = {
 	updateState: (state: State) => void;
@@ -54,6 +85,15 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 	);
 
 	const intervalRef = useRef<NodeJS.Timeout | null>(null);
+	const posIntervalRef = useRef<NodeJS.Timeout | null>(null);
+	const posClockOffsetRef = useRef<number | null>(null);
+
+	const updatePosClockOffset = (newestServerTimestampMs: number) => {
+		if (!Number.isFinite(newestServerTimestampMs) || newestServerTimestampMs <= 0) return;
+		const sampleOffset = Date.now() - newestServerTimestampMs;
+		posClockOffsetRef.current =
+			posClockOffsetRef.current === null ? sampleOffset : posClockOffsetRef.current * 0.8 + sampleOffset * 0.2;
+	};
 
 	const handleInitial = ({ CarDataZ: carZ, PositionZ: posZ, ...initial }: MessageInitial) => {
 		updateState(initial);
@@ -75,10 +115,15 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 
 		if (posZ) {
 			const position = inflate<Position>(posZ);
-			updatePosition(position.Position[0].Entries);
+			if (position.Position.length > 0) {
+				updatePosition(position.Position[0].Entries);
 
-			for (const entry of position.Position) {
-				posBuffer.pushTimed(entry.Entries, utcToLocalMs(entry.Timestamp));
+				for (const entry of position.Position) {
+					posBuffer.pushTimed(entry.Entries, utcToLocalMs(entry.Timestamp));
+				}
+
+				const newestEntry = position.Position[position.Position.length - 1];
+				updatePosClockOffset(utcToLocalMs(newestEntry.Timestamp));
 			}
 		}
 	};
@@ -99,11 +144,13 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 
 		if (posZ) {
 			const position = inflate<Position>(posZ);
-			if (delayRef.current === 0 && position.Position.length > 0) {
-				updatePosition(position.Position[position.Position.length - 1].Entries);
-			}
-			for (const entry of position.Position) {
-				posBuffer.pushTimed(entry.Entries, utcToLocalMs(entry.Timestamp));
+			if (position.Position.length > 0) {
+				for (const entry of position.Position) {
+					posBuffer.pushTimed(entry.Entries, utcToLocalMs(entry.Timestamp));
+				}
+
+				const newestEntry = position.Position[position.Position.length - 1];
+				updatePosClockOffset(utcToLocalMs(newestEntry.Timestamp));
 			}
 		}
 	};
@@ -124,8 +171,6 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 
 			const carFrame = carBuffer.latest();
 			if (carFrame) updateCarData(carFrame);
-
-			setTimeout(() => posBuffer.cleanup(Date.now()), 0);
 		} else {
 			const delayedTimestamp = Date.now() - delay * 1000;
 			const newStateFrame: Record<string, State[keyof State]> = {};
@@ -165,9 +210,32 @@ export const useDataEngine = ({ updateState, updatePosition, updateCarData }: Pr
 		setMaxDelay(maxDelay);
 	};
 
+	const handleLivePositions = () => {
+		if (delayRef.current !== 0) return;
+
+		const clockOffset = posClockOffsetRef.current ?? 0;
+		const playbackTimestamp = Date.now() - clockOffset - LIVE_POSITION_BUFFER_MS;
+		const match = posBuffer.delayedWithNext(playbackTimestamp);
+
+		if (match) {
+			const { current, next } = match;
+			const span = next ? next.timestamp - current.timestamp : 0;
+			const t = span > 0 ? Math.min(Math.max((playbackTimestamp - current.timestamp) / span, 0), 1) : 0;
+			updatePosition(interpolatePositions(current.data, next?.data ?? null, t));
+			setTimeout(() => posBuffer.cleanup(playbackTimestamp), 0);
+		} else {
+			const latestPos = posBuffer.latest();
+			if (latestPos) updatePosition(latestPos);
+		}
+	};
+
 	useEffect(() => {
 		intervalRef.current = setInterval(handleCurrentState, UPDATE_MS);
-		return () => (intervalRef.current ? clearInterval(intervalRef.current) : void 0);
+		posIntervalRef.current = setInterval(handleLivePositions, POS_UPDATE_MS);
+		return () => {
+			if (intervalRef.current) clearInterval(intervalRef.current);
+			if (posIntervalRef.current) clearInterval(posIntervalRef.current);
+		};
 		// TODO investigate if this might have performance issues
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
