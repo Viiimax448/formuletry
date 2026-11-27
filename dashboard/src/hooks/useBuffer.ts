@@ -25,16 +25,20 @@ export const useBuffer = <T>() => {
 		return frame ? frame.data : null;
 	};
 
-	const delayedWithNext = (delayedTime: number): { current: Frame<T>; next: Frame<T> | null } | null => {
+	const delayed = (delayedTime: number): T | null => {
 		const buffer = bufferRef.current;
 		const length = buffer.length;
 
+		// Handle empty buffer
 		if (length === 0) return null;
-		if (buffer[0].timestamp > delayedTime) return null;
-		if (buffer[length - 1].timestamp <= delayedTime) {
-			return { current: buffer[length - 1], next: null };
-		}
 
+		// Handle case where all data is newer than delayedTime
+		if (buffer[0].timestamp > delayedTime) return null;
+
+		// Handle case where all data is older than delayedTime
+		if (buffer[length - 1].timestamp < delayedTime) return buffer[length - 1].data;
+
+		// binary search for the closest frame before delayedTime
 		let left = 0;
 		let right = length - 1;
 
@@ -42,10 +46,7 @@ export const useBuffer = <T>() => {
 			const mid = Math.floor((left + right) / 2);
 
 			if (buffer[mid].timestamp <= delayedTime && (mid === length - 1 || buffer[mid + 1].timestamp > delayedTime)) {
-				return {
-					current: buffer[mid],
-					next: mid + 1 < length ? buffer[mid + 1] : null,
-				};
+				return buffer[mid].data;
 			}
 
 			if (buffer[mid].timestamp <= delayedTime) {
@@ -56,11 +57,6 @@ export const useBuffer = <T>() => {
 		}
 
 		return null;
-	};
-
-	const delayed = (delayedTime: number): T | null => {
-		const match = delayedWithNext(delayedTime);
-		return match ? match.current.data : null;
 	};
 
 	const cleanup = (delayedTime: number) => {
@@ -97,7 +93,6 @@ export const useBuffer = <T>() => {
 		pushTimed,
 		latest,
 		delayed,
-		delayedWithNext,
 		cleanup,
 		maxDelay,
 	};

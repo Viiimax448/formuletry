@@ -792,7 +792,7 @@ const CarDot = memo(
 			<g
 				className={clsx("notranslate", { "opacity-30": pit }, { "opacity-0!": hidden })}
 				style={{
-					transition: "transform 130ms linear",
+					transition: "transform 1s linear",
 					transform,
 					fill: fillColor,
 				}}
